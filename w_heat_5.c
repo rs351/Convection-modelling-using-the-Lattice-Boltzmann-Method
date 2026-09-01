@@ -168,6 +168,7 @@ void collide(double *f,double *g,double *eps,double *u,double T_a,double T_b,
 				g_l[6]+=i_6*en_def;
 			}
 
+			// Compute equilibrium distributions
 			ux=i_rho*(f_l[1]-f_l[3]+f_l[5]-f_l[6]-f_l[7]+f_l[8]);
 			uy=i_rho*(f_l[2]-f_l[4]+f_l[5]+f_l[6]-f_l[7]-f_l[8]);
 			u_sq=ux*ux+uy*uy;
@@ -184,6 +185,7 @@ void collide(double *f,double *g,double *eps,double *u,double T_a,double T_b,
 				g_e[k+4]=i_36*rho_i*e_i*(3+6*e_du+4.5*e_du*e_du+l_t);
 			}
 
+			// Apply collision step
 			for(k=0;k<9;k++){
 				f[k*t_cs+p]=f_l[k]+f_e[k]*(i_tau_v+b_g0*i_e_0*(e_i-e_0)*c*(e_is[2*k+1]-uy))-i_tau_v*f_l[k];
 				g[k*t_cs+p]=g_l[k]+i_tau_c*(g_e[k]-g_l[k]);
@@ -202,6 +204,7 @@ double calc_Nu_local(double *u_y,double *eps,int t_cs){
 	double t_sum=0.0;
 	for(i=0;i<t_cs;i++){
 		t_sum+=eps[i]*u_y[i];
+	
 	}
 	return t_sum;
 }
@@ -211,15 +214,15 @@ int main(int argc, char **argv){
 	// Declare constants etc.
 	int i,j,k,t;
 	int num_procs,rank,div,t_cs,left,right;
-	int x_s=128;
+	int x_s=512;
 	int y_s=x_s/2;							// Grid size
-	double Ra=1600;
+	double Ra=2e5;
 	double i_nds=1.0/(y_s*x_s);
-	int t_end=1e6,t_int=1e3;
+	int t_end=1e5,t_int=t_end/100;
 	int e_is[18]={0,0,1,0,0,1,-1,0,0,-1,1,1,-1,1,-1,-1,1,-1};	// Velocity unit vectors
 	int run=1;
 	double Pr=1.0;							// Prandtl number
-	double T_a=1.0,T_b=0.0;					// Boundary temperatures
+	double T_a=1.0,T_b=0.0,del_T=T_a-T_b;	// Boundary temperatures
 	double T_0=0.5*(T_a+T_b);				// Average temperature
 	double e_0=T_0;							// Average internal energy
 	double i_e_0=1.0/e_0;					// Inverse average internal energy
@@ -230,12 +233,10 @@ int main(int argc, char **argv){
 	double tau_c;							// Thermal relaxation time-scale
 	double nu;								// Momentum diffusivity (viscosity)
 	double chi;								// Thermal diffusivity
-	double l_sum;
-	double i_tau_v,i_tau_c;
-	double Nu,H_i_chi_del_T;
-	double *eps,*u;							// Pointers for grids
-	double *u_x_all,*u_y_all,*e_all,t_1,t_2;
+	double l_sum,i_tau_v,i_tau_c,Nu,H_i_chi_del_T;
+	double *eps,*u,*u_x_all,*u_y_all,*e_all;// Pointers for grids
 	double *f_a,*f_b,*g_a,*g_b,*f_t,*g_t;
+	double t_1,t_2;
 	char d_out[32],run_st[8];
 
 	FILE *fout_1,*fout_2,*fin;
@@ -294,7 +295,7 @@ int main(int argc, char **argv){
 	chi=2.0*i_3*(tau_c-0.5)*c*c;
 	i_tau_v=1.0/tau_v;
 	i_tau_c=1.0/tau_c;
-	H_i_chi_del_T=H/(chi*(T_a-T_b));
+	H_i_chi_del_T=H/(chi*del_T);
 	
 	// Adjust thermal expansion to achieve correct Rayleigh number
 	b_g0=Ra*chi*nu/(pow(H,3)*(T_a-T_b));
@@ -302,12 +303,13 @@ int main(int argc, char **argv){
 	fin=fopen("all_dists.txt","r");
 		
 	if(fin==NULL){
-		// Construct initial condition: uniform initial density, random temperature of mean T_0 and 0 velocity
+		// Construct initial condition
 		for(i=0;i<y_s;i++){
 			for(j=0;j<div;j++){
 				double T_c=T_b+(T_a-T_b)*(double)i/(double)(y_s-1);
-				double pert=0.001*(T_b-T_a)*cos(2.0*M_PI*(rank*div+j)/x_s)*sin(M_PI*(double)i/(double)(y_s-1));
-				eps[j*y_s+i]=T_c+pert;
+				// double pert=0.001*(T_a-T_b)*cos(2.0*M_PI*(rank*div+j)/x_s)*sin(M_PI*(double)i/(double)(y_s-1)) ;
+				eps[j*y_s+i]=T_c+0.01*(T_a-T_b)*(ran2(&seed)-0.5)*sin(M_PI*(double)i/(double)(y_s-1));
+				// eps[j*y_s+i]=T_c+pert;
 
 				u[j*y_s+i]=0.0;
 				u[t_cs+j*y_s+i]=0.0;
@@ -331,7 +333,7 @@ int main(int argc, char **argv){
 		for(k=0;k<9;k++){
 			for(i=0;i<y_s*x_s;i++){
 				if(fscanf(fin,"%lf",&v_in)!=1){
-					fprintf(stderr,"Rank %d: truncated restart file at k=%d, i=%d\n",rank,k,i);
+					fprintf(stderr,"Rank %d: truncated restart file in f at k=%d, i=%d\n",rank,k,i);
 					MPI_Abort(MPI_COMM_WORLD,3);
 				}
 				if(i>=i_lo && i<i_hi) f_a[k*t_cs+i-i_lo]=v_in;
@@ -341,7 +343,7 @@ int main(int argc, char **argv){
 		for(k=0;k<9;k++){
 			for(i=0;i<y_s*x_s;i++){
 				if(fscanf(fin,"%lf",&v_in)!=1){
-					fprintf(stderr,"Rank %d: truncated restart file at k=%d, i=%d\n",rank,k,i);
+					fprintf(stderr,"Rank %d: truncated restart file in g at k=%d, i=%d\n",rank,k,i);
 					MPI_Abort(MPI_COMM_WORLD,3);
 				}
 				if(i>=i_lo && i<i_hi) g_a[k*t_cs+i-i_lo]=v_in;
@@ -371,30 +373,29 @@ int main(int argc, char **argv){
 			fprintf(stderr,"Rank 0: could not open output files\n");
 			MPI_Abort(MPI_COMM_WORLD,4);
 		}
-		fprintf(fout_1,"%d %d %d %d %10.8f %10.8f %10.8f %10.8f %10.8f %10.8f ",y_s,x_s,t_end,t_int,0.0,0.0,0.0,0.0,tau_v,tau_c);
+		fprintf(fout_1,"%d %d %d %d ",y_s,x_s,t_end,t_int);
 	}
 	
 	t_1=MPI_Wtime();
 	
 	// Run simulation
 	for(t=0;t<=t_end;t++){
-
 		// Streaming step
 		// Exchange leftward moving distributions
-		MPI_Sendrecv(&f_a[3*t_cs],y_s,MPI_DOUBLE,left,3,&f_b[4*t_cs-y_s],y_s,MPI_DOUBLE,right,3,MPI_COMM_WORLD,&status);			// f_3
-		MPI_Sendrecv(&f_a[6*t_cs],y_s,MPI_DOUBLE,left,6,&f_b[7*t_cs-y_s],y_s,MPI_DOUBLE,right,6,MPI_COMM_WORLD,&status);			// f_6
-		MPI_Sendrecv(&f_a[7*t_cs],y_s,MPI_DOUBLE,left,7,&f_b[8*t_cs-y_s],y_s,MPI_DOUBLE,right,7,MPI_COMM_WORLD,&status);			// f_7
+		MPI_Sendrecv(&f_a[3*t_cs],y_s,MPI_DOUBLE,left,3,&f_b[4*t_cs-y_s],y_s,MPI_DOUBLE,right,3,MPI_COMM_WORLD,&status);		// f_3
+		MPI_Sendrecv(&f_a[6*t_cs],y_s,MPI_DOUBLE,left,6,&f_b[7*t_cs-y_s],y_s,MPI_DOUBLE,right,6,MPI_COMM_WORLD,&status);		// f_6
+		MPI_Sendrecv(&f_a[7*t_cs],y_s,MPI_DOUBLE,left,7,&f_b[8*t_cs-y_s],y_s,MPI_DOUBLE,right,7,MPI_COMM_WORLD,&status);		// f_7
 		MPI_Sendrecv(&g_a[3*t_cs],y_s,MPI_DOUBLE,left,3+20,&g_b[4*t_cs-y_s],y_s,MPI_DOUBLE,right,3+20,MPI_COMM_WORLD,&status);	// g_3
 		MPI_Sendrecv(&g_a[6*t_cs],y_s,MPI_DOUBLE,left,6+20,&g_b[7*t_cs-y_s],y_s,MPI_DOUBLE,right,6+20,MPI_COMM_WORLD,&status);	// g_6
 		MPI_Sendrecv(&g_a[7*t_cs],y_s,MPI_DOUBLE,left,7+20,&g_b[8*t_cs-y_s],y_s,MPI_DOUBLE,right,7+20,MPI_COMM_WORLD,&status);	// g_7
 		
 		// Exchange rightward moving distributions
 		MPI_Sendrecv(&f_a[2*t_cs-y_s],y_s,MPI_DOUBLE,right,1,&f_b[t_cs],y_s,MPI_DOUBLE,left,1,MPI_COMM_WORLD,&status);			// f_1
-		MPI_Sendrecv(&f_a[6*t_cs-y_s],y_s,MPI_DOUBLE,right,5,&f_b[5*t_cs],y_s,MPI_DOUBLE,left,5,MPI_COMM_WORLD,&status);			// f_5
-		MPI_Sendrecv(&f_a[9*t_cs-y_s],y_s,MPI_DOUBLE,right,8,&f_b[8*t_cs],y_s,MPI_DOUBLE,left,8,MPI_COMM_WORLD,&status);			// f_8
-		MPI_Sendrecv(&g_a[2*t_cs-y_s],y_s,MPI_DOUBLE,right,1,&g_b[t_cs],y_s,MPI_DOUBLE,left,1,MPI_COMM_WORLD,&status);			// g_1
-		MPI_Sendrecv(&g_a[6*t_cs-y_s],y_s,MPI_DOUBLE,right,5,&g_b[5*t_cs],y_s,MPI_DOUBLE,left,5,MPI_COMM_WORLD,&status);			// g_5
-		MPI_Sendrecv(&g_a[9*t_cs-y_s],y_s,MPI_DOUBLE,right,8,&g_b[8*t_cs],y_s,MPI_DOUBLE,left,8,MPI_COMM_WORLD,&status);			// g_8
+		MPI_Sendrecv(&f_a[6*t_cs-y_s],y_s,MPI_DOUBLE,right,5,&f_b[5*t_cs],y_s,MPI_DOUBLE,left,5,MPI_COMM_WORLD,&status);		// f_5
+		MPI_Sendrecv(&f_a[9*t_cs-y_s],y_s,MPI_DOUBLE,right,8,&f_b[8*t_cs],y_s,MPI_DOUBLE,left,8,MPI_COMM_WORLD,&status);		// f_8
+		MPI_Sendrecv(&g_a[2*t_cs-y_s],y_s,MPI_DOUBLE,right,1+20,&g_b[t_cs],y_s,MPI_DOUBLE,left,1+20,MPI_COMM_WORLD,&status);	// g_1
+		MPI_Sendrecv(&g_a[6*t_cs-y_s],y_s,MPI_DOUBLE,right,5+20,&g_b[5*t_cs],y_s,MPI_DOUBLE,left,5+20,MPI_COMM_WORLD,&status);	// g_5
+		MPI_Sendrecv(&g_a[9*t_cs-y_s],y_s,MPI_DOUBLE,right,8+20,&g_b[8*t_cs],y_s,MPI_DOUBLE,left,8+20,MPI_COMM_WORLD,&status);	// g_8
 		
 		bb_per_bc(f_b,f_a,g_b,g_a,t_cs,div,y_s);				// Streaming step
 
@@ -414,6 +415,20 @@ int main(int argc, char **argv){
 				Nu=Nu*i_nds*c*H_i_chi_del_T+1.0;
 				// fprintf(fout_1,"%8.6f %8.6f ",Ra,Nu);
 				fprintf(fout_1,"%g %18.14e ",Ra,Nu);
+			}
+
+			double gb=0.0,gt=0.0,gb_g,gt_g;
+			for(j=0;j<div;j++){
+				gb+=-3.0*eps[j*y_s]      +4.0*eps[j*y_s+1]     -eps[j*y_s+2];
+				gt+= 3.0*eps[j*y_s+y_s-1]-4.0*eps[j*y_s+y_s-2] +eps[j*y_s+y_s-3];
+			}
+			MPI_Reduce(&gb,&gb_g,1,MPI_DOUBLE,MPI_SUM,0,MPI_COMM_WORLD);
+			MPI_Reduce(&gt,&gt_g,1,MPI_DOUBLE,MPI_SUM,0,MPI_COMM_WORLD);
+			if(rank==0){
+				double Nu_bot=H*gb_g/(2.0*c*del_T*x_s);
+				double Nu_top=H*gt_g/(2.0*c*del_T*x_s);
+				double Nu_wall=0.5*(fabs(Nu_bot)+fabs(Nu_top));
+				fprintf(fout_1,"%18.14e %18.14e %18.14e ",Nu_bot,Nu_top,Nu_wall);
 			}
 		}
 	}
@@ -438,6 +453,16 @@ int main(int argc, char **argv){
 			}
 		}
 	}
+
+	// Print run number and close
+	if(rank==0){
+		fprintf(fout_2,"%d ",run+1);
+		fclose(fout_2);
+		if(rename("all_dists_tmp.txt","all_dists.txt")!=0){
+			fprintf(stderr,"Rank 0: failed to install restart file\n");
+			MPI_Abort(MPI_COMM_WORLD,5);
+		}
+	}
 	
 	// Gather final arrays for velocity, density and internal energy density to root
 	MPI_Gather(eps,t_cs,MPI_DOUBLE,e_all,t_cs,MPI_DOUBLE,0,MPI_COMM_WORLD);
@@ -446,8 +471,6 @@ int main(int argc, char **argv){
 	
 	// Print final arrays
 	if(rank==0){
-		// Print run number
-		fprintf(fout_2,"%d ",run+1);
 		// Print all fields
 		for(i=0;i<y_s*x_s;i++){
 			fprintf(fout_1,"%8.6f ",e_all[i]);
@@ -458,19 +481,9 @@ int main(int argc, char **argv){
 		for(i=0;i<y_s*x_s;i++){
 			fprintf(fout_1,"%8.6f ",c*u_y_all[i]);
 		}
-		for(i=0;i<=t_end;i++){
-			fprintf(fout_1,"%6.4f ",1.0);
-		}
-		for(i=0;i<=t_end;i++){
-			fprintf(fout_1,"%6.4f ",0.0);
-		}
 		fprintf(fout_1,"%6.4f ",(t_2-t_1)/3600.0);
+		
 		fclose(fout_1);
-		fclose(fout_2);
-		if(rename("all_dists_tmp.txt","all_dists.txt")!=0){
-			fprintf(stderr,"Rank 0: failed to install restart file\n");
-			MPI_Abort(MPI_COMM_WORLD,5);
-		}
 	}
 	MPI_Finalize();
 }
